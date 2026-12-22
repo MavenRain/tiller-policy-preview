@@ -1,0 +1,33 @@
+import "base.lang"
+
+-- Exit 3 is reserved for a tool that could not do its job. It is never a verdict.
+def Action : Type 0 := Script ExitCode
+def Next : Type 0 := Unit -> Action
+def TextK : Type 0 := Text -> Action
+def CmdK : Type 0 := Int -> Text -> Text -> Action
+def argument : List Bytes -> Nat -> Text := fun args n => option "" asUtf8 (listGet args n)
+def quit : ExitCode -> Action := fun code => scriptPure ExitCode code
+def broken : Action := quit (exitCodeOf 3)
+def interrupted : Interrupt -> Action := fun _ => exit ExitCode (exitCodeOf 130)
+def writeLine : Bool -> Text -> Next -> Action := fun err msg k => (fun (b : Bytes) => scriptBind (Result StdioErr Unit) ExitCode (boolIf err (writeStderr b) (writeStdout b)) (resultCase StdioErr Unit Action (fun (_ : StdioErr) => broken) k)) (textToBytes (textConcat msg "\n"))
+def stop : Text -> Action := fun msg => writeLine true msg (fun (_ : Unit) => broken)
+def answer : Json -> ExitCode -> Action := fun j code => writeLine false (jsonPrint j) (fun (_ : Unit) => quit code)
+def require : Bool -> Text -> Next -> Action := fun ok why k => boolIf ok k (fun (_ : Unit) => stop why) unit
+def withPath : Text -> (FsPath -> Action) -> Action := fun s k => option (stop "Invalid path {s}") k (fsPath (textToBytes s))
+def readText : Text -> Nat -> TextK -> Action := fun s cap k => withPath s (fun (p : FsPath) => scriptBind (Capped FsErr Bytes) ExitCode (fsRead p cap) (fun (r : Capped FsErr Bytes) => fold (fun (b : Bytes) => option (stop "Invalid UTF-8 in {s}") k (bytesToText b)) (stop "Byte limit exceeded in {s}") (fun (_ : FsErr) => stop "Could not read {s}") r))
+def saveText : Text -> Text -> Next -> Action := fun path value k => withPath path (fun (p : FsPath) => scriptBind (Result FsErr Unit) ExitCode (fsWrite p (textToBytes value)) (resultCase FsErr Unit Action (fun (_ : FsErr) => stop "Could not write {path}") k))
+def runCmd : Text -> List Text -> CmdK -> Action := fun label args k => option (stop "Invalid command for {label}") (fun (cmd : CmdSpec) => scriptBind ProcResult ExitCode (procRun cmd b"") (fun (r : ProcResult) => fold (fun (rc : Nat) (out err : Bytes) => k (natToInt rc) (asUtf8 out) (asUtf8 err)) (fun (_ : Nat) (_ _ : Bytes) => stop "{label} was interrupted") (fun (_ : FsErr) => stop "Could not launch {label}") (fun (_ _ : Bytes) => stop "{label} timed out") (stop "{label} exceeded the output cap") r)) (cmdSpec (map textToBytes args) (durationOf 120000000000) 1048576 16384)
+def needCmd : Text -> List Text -> TextK -> Action := fun label args k => runCmd label args (fun (rc : Int) (out err : Text) => require (intEq rc 0) "{label} failed ({intToText rc}) {textSlice err 0 280}" (fun (_ : Unit) => k out))
+def envOr : Text -> Text -> TextK -> Action := fun name fallback k => scriptBind (Option Bytes) ExitCode (env (textToBytes name)) (fun (v : Option Bytes) => k (option fallback asUtf8 v))
+def withHome : Text -> Text -> TextK -> Action := fun name rest k => envOr "HOME" "" (fun (home : Text) => envOr name "{home}/{rest}" k)
+
+-- The scratch directory is private to one call and is removed before the verdict.
+def withScratch : (Text -> (Action -> Action) -> Action) -> Action := fun body => envOr "TMPDIR" "/tmp" (fun (tmp : Text) => needCmd "Making a scratch directory" ["/usr/bin/mktemp", "-d", "{tmp}/tiller-tool.XXXXXX"] (fun (out : Text) => (fun (dir : Text) => body dir (fun (verdict : Action) => needCmd "Removing the scratch directory" ["/bin/rm", "-rf", dir] (fun (_ : Text) => verdict))) (textTrim out)))
+
+-- Test support. Each step runs a real process and checks its exact exit code.
+def Step : Type 0 := Next -> Action
+def runSteps : List Step -> Next -> Action := fun steps k => fold (fun (s : Step) (rest : Next) (_ : Unit) => s rest) k steps unit
+def expect : Text -> Int -> Text -> List Text -> Step := fun name code needle args k => runCmd name args (fun (rc : Int) (out err : Text) => require (boolAnd (intEq rc code) (containsText needle (textConcat out err))) "FAIL {name}: exit {intToText rc}, expected {intToText code} with {needle}. {textSlice out 0 400} {textSlice err 0 400}" (fun (_ : Unit) => writeLine false "ok {name}" k))
+def rootOf : List Bytes -> Text := fun args => (fun (dir : Text) => boolIf (textEq dir "") "." dir) (argument args 0)
+
+def argumentLaw : Path (List Text) [argument [b"1", b"2"] 1, argument [b"1"] 3] ["2", ""] := refl

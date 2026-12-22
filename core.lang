@@ -1,0 +1,19 @@
+import "base.lang"
+import "io.lang"
+
+-- Accepted, or refused with a diagnostic code and the definition that failed.
+def Preview : Type 0 := Sum Unit (Prod Text Text)
+def refusal : Text -> Text -> Preview := fun code name => inr (pair code name)
+def previewCode : Preview -> ExitCode := fun p => either (fun (_ : Unit) => exitCodeOf 0) (fun (_ : Prod Text Text) => exitCodeOf 1) p
+def nameOf : Json -> Text := fun d => (fun (inner : Text) => boolIf (textEq inner "") (strField d "def") inner) (strField (field d "def") "name")
+def acceptedOf : Json -> Option Preview := fun j => boolIf (every [isTrue j "ok", isTrue j "dry_run", option true (fun (d : Json) => textEq (jsonPrint d) "[]") (jsonField j "diagnostics")]) (some (inl unit)) none
+def refusedOf : Json -> Option Preview := fun j => (fun (d : Json) => boolIf (boolAnd (isFalse j "ok") (boolNot (textEq (strField d "code") ""))) (some (refusal (strField d "code") (nameOf d))) none) (rowsAt j "diagnostics" 0)
+def previewOf : Int -> Json -> Option Preview := fun rc j => boolIf (boolAnd (textEq (strField j "schema") "tiller-store-v1") (textEq (strField j "command") "affected")) (boolIf (intEq rc 0) (acceptedOf j) (boolIf (intEq rc 1) (refusedOf j) none)) none
+
+def Plan : Type 0 := Prod (List Text) Text
+def splitLast : List Text -> Option Plan := fun xs => fold (fun (x : Text) (acc : Option Plan) => some (option (pair nil x) (fun (p : Plan) => pair (cons x (first p)) (second p)) acc)) none xs
+def splitArgs : List Text -> Option Plan := fun xs => bind (splitLast xs) (fun (p : Plan) => boolIf (intEq (natToInt (listLen (first p))) 0) none (some p))
+
+def lineOf : Preview -> Json -> Json := fun p counts => object [pair "schema" (jsonText "tiller-policy-preview-v1"), pair "accepted" (jsonBool (either (fun (_ : Unit) => true) (fun (_ : Prod Text Text) => false) p)), pair "code" (either (fun (_ : Unit) => jsonNull) (fun (d : Prod Text Text) => jsonText (first d)) p), pair "definition" (either (fun (_ : Unit) => jsonNull) (fun (d : Prod Text Text) => jsonText (second d)) p), pair "counts" counts]
+def addBase : Text -> Text -> Text -> Next -> Action := fun tc db file k => runCmd "Tiller" [tc, "--db", db, "add", file] (fun (rc : Int) (out err : Text) => require (boolAnd (intEq rc 0) (isTrue (parse out) "ok")) "The base {file} did not load ({intToText rc}) {textSlice (textConcat out err) 0 400}" k)
+def preview : Plan -> Action := fun plan => withHome "TILLER" "Documents/tiller-lang/build/langc" (fun (tc : Text) => withScratch (fun (dir : Text) (finish : Action -> Action) => (fun (db : Text) => fold (fun (file : Text) (rest : Next) (_ : Unit) => addBase tc db file rest) (fun (_ : Unit) => runCmd "Tiller" [tc, "--db", db, "affected", second plan] (fun (rc : Int) (out err : Text) => (fun (j : Json) => finish (option (stop "Tiller gave no usable answer ({intToText rc}) {textSlice (textConcat out err) 0 400}") (fun (p : Preview) => answer (lineOf p (field j "counts")) (previewCode p)) (previewOf rc j))) (parse out))) (first plan) unit) "{dir}/preview.db"))

@@ -1,0 +1,17 @@
+import "base.lang"
+import "io.lang"
+import "core.lang"
+
+def acceptedReceipt : Json := parse "\{\"schema\":\"tiller-store-v1\",\"ok\":true,\"command\":\"affected\",\"dry_run\":true,\"counts\":\{\"affected\":2,\"rechecked\":5},\"diagnostics\":[]}"
+def refusedReceipt : Json := parse "\{\"schema\":\"tiller-store-v1\",\"ok\":false,\"command\":\"affected\",\"diagnostics\":[\{\"code\":\"PATH_BOUNDARY\",\"def\":\{\"name\":\"check_explicitGap\"}}]}"
+
+-- The exit code and the receipt must agree. Any mismatch is an error, not a verdict.
+def previewLaw : Path (List (Option Preview)) [previewOf 0 acceptedReceipt, previewOf 1 refusedReceipt, previewOf 1 acceptedReceipt, previewOf 0 refusedReceipt, previewOf 2 refusedReceipt, previewOf 0 (putField acceptedReceipt "command" (jsonText "add")), previewOf 0 (putField acceptedReceipt "dry_run" (jsonBool false)), previewOf 1 (putField refusedReceipt "diagnostics" (jsonArray [])), previewOf 0 jsonNull] [some (inl unit), some (inr (pair "PATH_BOUNDARY" "check_explicitGap")), none, none, none, none, none, none, none] := refl
+
+-- An accepted receipt has no diagnostics field. Any field other than an empty list is an error.
+def receiptWithout : Json := parse "\{\"schema\":\"tiller-store-v1\",\"ok\":true,\"command\":\"affected\",\"dry_run\":true,\"counts\":\{\"affected\":2,\"rechecked\":5}}"
+def diagnosticsLaw : Path (List (Option Preview)) [previewOf 0 receiptWithout, previewOf 0 (putField receiptWithout "diagnostics" (jsonArray [jsonNull])), previewOf 0 (putField receiptWithout "diagnostics" jsonNull)] [some (inl unit), none, none] := refl
+
+def splitLaw : Path (List (Option (Prod (List Text) Text))) (map splitArgs [[], ["a.tl"], ["a.tl", "c.tl"], ["a.tl", "b.tl", "c.tl"]]) [none, none, some (pair ["a.tl"] "c.tl"), some (pair ["a.tl", "b.tl"] "c.tl")] := refl
+
+def codeLaw : Path (List ExitCode) (map previewCode [inl unit, inr (pair "PATH_BOUNDARY" "x")]) [exitCodeOf 0, exitCodeOf 1] := refl

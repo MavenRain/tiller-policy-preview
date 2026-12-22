@@ -1,0 +1,34 @@
+-- Pure helpers for checked JSON records, immutable snapshots and closed intervals.
+def every : List Bool -> Bool := fun xs => fold (fun (b ok : Bool) => boolAnd b ok) true xs
+def present : (A : Type 0) -> Option A -> Bool := fun A x => option false (fun (_ : A) => true) x
+def withinInclusive : Int -> Int -> Int -> Bool := fun lo n hi => boolAnd (intLe lo n) (intLe n hi)
+def containsText : Text -> Text -> Bool := fun needle haystack => present Nat (textFind needle haystack)
+def memberText : Text -> List Text -> Bool := fun value xs => fold (fun (s : Text) (ok : Bool) => boolOr (textEq s value) ok) false xs
+def parse : Text -> Json := fun source => option jsonNull (fun (v : Json) => v) (jsonDecode source)
+def object : List (Prod Text Json) -> Json := fun xs => jsonObject (fold (fun (p : Prod Text Json) (m : Map Text Json) => mapInsert m (first p) (second p)) mapEmpty xs)
+def putField : Json -> Text -> Json -> Json := fun j k v => option jsonNull (fun (m : Map Text Json) => jsonObject (mapInsert m k v)) (jsonAsObject j)
+def field : Json -> Text -> Json := fun j k => option jsonNull (fun (v : Json) => v) (jsonField j k)
+def scalar : Json -> Text := fun j => option "" (fun (v : Text) => v) (jsonAsText j)
+def strField : Json -> Text -> Text := fun j k => scalar (field j k)
+def integer : Json -> Text -> Option Int := fun j k => jsonAsInt (field j k)
+def number : Json -> Text -> Int := fun j k => option -1 (fun (v : Int) => v) (integer j k)
+def isTrue : Json -> Text -> Bool := fun j k => option false (fun (b : Bool) => b) (jsonAsBool (field j k))
+def isFalse : Json -> Text -> Bool := fun j k => option false boolNot (jsonAsBool (field j k))
+def items : Json -> List Json := fun j => option nil (fun (xs : List Json) => xs) (jsonAsArray j)
+def records : Json -> Text -> List Json := fun j k => items (field j k)
+def itemAt : List Json -> Nat -> Json := fun xs i => option jsonNull (fun (v : Json) => v) (listGet xs i)
+def rowsAt : Json -> Text -> Nat -> Json := fun j key i => itemAt (records j key) i
+def size : List Json -> Int := fun xs => natToInt (listLen xs)
+def fieldCount : Json -> Int := fun j => option -1 (fun (m : Map Text Json) => natToInt (mapSize m)) (jsonAsObject j)
+def asUtf8 : Bytes -> Text := fun b => option "" (fun (s : Text) => s) (bytesToText b)
+def digest : Bytes -> Text := fun b => hexEncode (sha256ToBytes (sha256 b))
+def textDigest : Text -> Text := fun t => digest (textToBytes t)
+def jsonDigest : Json -> Text := fun j => textDigest (jsonPrint j)
+def jsonLine : Json -> Text := fun j => textConcat (jsonPrint j) "\n"
+def isDestination : Text -> Bool := fun s => every [textStartsWith "/" s, boolNot (textEndsWith "/" s), boolNot (containsText "//" s), boolNot (containsText "\n" s), boolNot (containsText "\r" s), boolNot (memberText ".." (textSplit "/" s)), boolNot (memberText "." (textSplit "/" s)), present FsPath (fsPath (textToBytes s))]
+
+def limitsLaw : Path (List Bool) [withinInclusive 1 0 8, withinInclusive 1 1 8, withinInclusive 1 8 8, withinInclusive 1 9 8, withinInclusive 1 1 0] [false, true, true, false, false] := refl
+
+def fieldsLaw : Path (Prod (List (Option Int)) Text) (pair [integer (parse "\{\"n\":0}") "n", integer (parse "\{\"n\":\"0\"}") "n", integer (parse "\{}") "n", integer (parse "bad") "n"] (strField (object [pair "kind" (jsonText "review")]) "kind")) (pair [some 0, none, none, none] "review") := refl
+
+def safeDirLaw : Path (List Bool) [isDestination "/private/tmp/run", isDestination "relative", isDestination "/tmp/../here", isDestination "/", isDestination "/tmp/name\n", isDestination "/tmp/a b"] [true, false, false, false, false, true] := refl

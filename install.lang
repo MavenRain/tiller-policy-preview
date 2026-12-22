@@ -1,0 +1,5 @@
+import "base.lang"
+import "io.lang"
+
+def place : List Bytes -> Action := fun args => (fun (root : Text) => withHome "ERRAND" "Documents/errand-lang/build/langc" (fun (ec : Text) => withHome "PREFIX" ".local" (fun (prefix : Text) => needCmd "Creating the install directory" ["/bin/mkdir", "-p", "{prefix}/bin"] (fun (_ : Text) => needCmd "Building" [ec, "build", "{root}/main.lang", "main", "-o", "{prefix}/bin/tiller-policy-preview"] (fun (_ : Text) => writeLine false "installed {prefix}/bin/tiller-policy-preview" (fun (_ : Unit) => quit (exitCodeOf 0))))))) (rootOf args)
+def install : Entry := entryOf 268435456 0 (scriptBind (List Bytes) ExitCode argv place) interrupted

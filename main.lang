@@ -1,0 +1,6 @@
+import "base.lang"
+import "io.lang"
+import "core.lang"
+
+def dispatch : List Bytes -> Action := fun args => option (stop "usage: tiller-policy-preview BASE.tl [MORE.tl ...] CHANGE.tl") preview (splitArgs (map asUtf8 args))
+def main : Entry := entryOf 268435456 0 (scriptBind (List Bytes) ExitCode argv dispatch) interrupted
